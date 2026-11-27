@@ -104,6 +104,9 @@ message MemberConfig {
   // 可选成员减出力闭锁输入，从 DataCenter 接收原始 BOOL，true 禁止继续减少绝对有功设定。
   // 缺省不限制下调；两路分别配置，与只读的组闭锁输出点独立。
   SignalSpec decrease_block_input = 17;
+  // 可选成员检修状态输入，从 DataCenter 接收原始 BOOL。配置后仅有效 false 允许参与分配。
+  // 检修或输入无效时停止设点下发，继续采集量测和通信状态；不使用工程量换算。
+  SignalSpec maintenance_status = 18;
 }
 
 // 派生输出点（由 AGC 发布，可被路由到其他连接，例如主站 IEC104）
