@@ -109,6 +109,12 @@ message MemberConfig {
   SignalSpec maintenance_status = 18;
 }
 
+// 同步总有功绝对设点超过可分配上限时的处理策略。
+enum UpperLimitPolicy {
+  UPPER_LIMIT_POLICY_REJECT = 0; // 越限拒绝，兼容缺少本字段的配置。
+  UPPER_LIMIT_POLICY_CLAMP = 1;  // 接受请求并按可分配的上限下发。
+}
+
 // 派生输出点（由 AGC 发布，可被路由到其他连接，例如主站 IEC104）
 message DerivedOutputs {
   SignalSpec p_total_meas   = 1;  // 台区总实时有功
@@ -128,6 +134,7 @@ message GroupConfig {
   double calculation_execution_period_seconds = 8;
   // 直周期模式下相邻控制命令的最小时间间隔，单位秒。
   double command_control_period_seconds = 9;
+  UpperLimitPolicy upper_limit_policy = 10;
 
   reserved 3;
   reserved "loop";
