@@ -87,6 +87,9 @@ message LinkConfig {
 
   reserved 15;
   reserved "set_system_time_on_sync";
+
+  // 服务端等待首次 STARTDT 时是否启用建链超时告警。客户端始终检查。
+  bool require_peer_online = 16;
 }
 
 message LinkInfo {

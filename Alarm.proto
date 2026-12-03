@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package AlarmProto;
+
+enum AlarmKind {
+  ALARM_KIND_UNSPECIFIED = 0;
+  ALARM_KIND_RTU_ACQUISITION = 1;
+  ALARM_KIND_IEC104_INTERRUPTED = 2;
+  ALARM_KIND_IEC104_CONNECT_TIMEOUT = 3;
+}
+
+enum AlarmEndReason {
+  ALARM_END_REASON_UNSPECIFIED = 0;
+  ALARM_END_REASON_RECOVERED = 1;
+  ALARM_END_REASON_STOPPED = 2;
+}
+
+message AlarmRecord {
+  uint64 id = 1;
+  string module = 2;
+  string connection = 3;
+  AlarmKind kind = 4;
+  int64 opened_at_ms = 5;
+  int64 last_at_ms = 6;
+  uint64 occurrences = 7;
+  string detail = 8;
+  // 时间均为 Unix 毫秒，0 表示尚未结束或确认。
+  int64 closed_at_ms = 9;
+  AlarmEndReason end_reason = 10;
+  int64 acknowledged_at_ms = 11;
+  string acknowledged_by = 12;
+}
+
+message ListAlarmsRequest {
+  bool active_only = 1;
+  // 空串查询全部来源，已知模块名为 ModbusRTU 和 IEC104。
+  string module = 2;
+  // 按发生时间筛选，开始包含、结束不包含。0 表示无对应边界。
+  int64 from_ms = 3;
+  int64 to_ms = 4;
+  // 只返回比该编号小的记录。0 表示从最新记录开始。
+  uint64 before_id = 5;
+  // 缺省为 50，有效范围为 1 到 200。
+  uint32 limit = 6;
+}
+
+message ListAlarmsResponse {
+  repeated AlarmRecord alarms = 1;
+  // 0 表示当前条件已无下一页。
+  uint64 next_before_id = 2;
+}
+
+message AcknowledgeAlarmRequest {
+  uint64 id = 1;
+  string operator_name = 2;
+}
+
+// 在 ModuleManager 端口提供本机持久化的告警查询与确认。
+service AlarmService {
+  // 按编号降序读取一页记录，无匹配时返回空页。时间范围、游标或页长无效返回 INVALID_ARGUMENT，存储失败返回 INTERNAL。
+  rpc ListAlarms(ListAlarmsRequest) returns (ListAlarmsResponse);
+  // 持久化首次确认人和时间，幂等，故障状态保持独立。编号不存在返回 NOT_FOUND，参数无效返回 INVALID_ARGUMENT，存储失败返回 INTERNAL。
+  rpc AcknowledgeAlarm(AcknowledgeAlarmRequest) returns (AlarmRecord);
+}
