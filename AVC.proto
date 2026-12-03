@@ -97,6 +97,50 @@ message MemberConfig {
   string q_max_kvar_decimal = 10;
 }
 
+// 每天重复的半开时段，以控制器本地时钟计。电压使用主电压量测工程量单位。
+message LocalVoltageBand {
+  uint32 start_minute = 1;
+  uint32 end_minute = 2;
+  string lower_voltage = 3;
+  string upper_voltage = 4;
+}
+
+// 电压及整定参数使用 Decimal20 文本。manual_margin 为空时按区间宽度的 20% 向上取整。
+message LocalVoltagePolicy {
+  repeated LocalVoltageBand bands = 1;
+  string kp = 2;
+  string measurement_resolution = 3;
+  string manual_margin = 4;
+}
+
+enum LocalVoltagePolicyState {
+  LOCAL_VOLTAGE_POLICY_STATE_UNSPECIFIED = 0;
+  LOCAL_VOLTAGE_POLICY_STATE_DISABLED = 1;
+  LOCAL_VOLTAGE_POLICY_STATE_IN_BAND = 2;
+  LOCAL_VOLTAGE_POLICY_STATE_CORRECTING = 3;
+  LOCAL_VOLTAGE_POLICY_STATE_WAITING_FEEDBACK = 4;
+  LOCAL_VOLTAGE_POLICY_STATE_LIMITED = 5;
+  LOCAL_VOLTAGE_POLICY_STATE_PAUSED = 6;
+}
+
+// 生效策略与其控制状态。时段索引从 0 开始；未知的量测或计算结果返回空文本。
+message LocalVoltagePolicyInfo {
+  LocalVoltagePolicy policy = 1;
+  LocalVoltagePolicyState state = 2;
+  optional uint32 active_band_index = 3;
+  string margin = 4;
+  string low_stop_voltage = 5;
+  string high_stop_voltage = 6;
+  string measured_voltage = 7;
+  string target_q_kvar = 8;
+  string detail = 9;
+}
+
+message ApplyLocalVoltagePolicyRequest {
+  string group_name = 1;
+  LocalVoltagePolicy policy = 2;
+}
+
 // 一个 AVC 连接（conn_name）对应一个控制组。
 message GroupConfig {
   string group_name = 1;
@@ -120,6 +164,8 @@ message GroupConfig {
   double calculation_execution_period_seconds = 9;
   // 直周期模式下相邻控制命令的最小时间间隔，单位秒。
   double command_control_period_seconds = 10;
+  // 持久化已应用的就地策略。UpsertGroup 不替换已有策略。
+  LocalVoltagePolicy local_voltage_policy = 11;
 }
 
 // 单条控制组持久化记录（用于 AVC 模块本地落盘持久化）。
@@ -238,6 +284,11 @@ service AVCService {
   rpc GetGroup(GetGroupRequest) returns (GroupInfo);
   // 列出全部控制组信息（配置 + 运行态），每个元素都包含该控制组自动生成的默认点列表。
   rpc ListGroups(Empty) returns (ListGroupsResponse);
+  // 只读查询当前生效的就地策略、有效时段和纠偏状态；无策略也正常返回。组名无效或不存在时返回 INVALID_ARGUMENT 或 NOT_FOUND。
+  rpc GetLocalVoltagePolicy(GetGroupRequest) returns (LocalVoltagePolicyInfo);
+  // 校验、持久化并应用就地策略，不停组、不改路由；失败保留原策略。
+  // 配置非法返回 INVALID_ARGUMENT，组不存在返回 NOT_FOUND，非就地运行返回 FAILED_PRECONDITION，落盘失败返回对应错误。
+  rpc ApplyLocalVoltagePolicy(ApplyLocalVoltagePolicyRequest) returns (LocalVoltagePolicyInfo);
   // 删除控制组：停止并清理本地配置，并请求 DataCenter 删除对应连接（按 (module_name="AVC", group_name)）。
   // - 若 DataCenter 删除失败（非 NOT_FOUND），会保留本地配置并标记为 PENDING_DELETE，同时返回错误码，提示上位机重试。
   rpc DeleteGroup(DeleteGroupRequest) returns (Empty);
