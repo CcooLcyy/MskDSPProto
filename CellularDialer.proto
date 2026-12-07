@@ -1,0 +1,84 @@
+syntax = "proto3";
+
+package CellularDialerProto;
+
+message Empty {}
+
+enum DialPhase {
+  PHASE_UNSPECIFIED = 0;
+  PHASE_DISABLED = 1;
+  PHASE_WAITING_DEVICE = 2;
+  PHASE_CHECKING_SIM = 3;
+  PHASE_REGISTERING = 4;
+  PHASE_DIALING = 5;
+  PHASE_WAITING_IP = 6;
+  PHASE_ONLINE = 7;
+  PHASE_RETRY_WAIT = 8;
+  PHASE_ERROR = 9;
+}
+
+enum NetworkMode {
+  MODE_UNSPECIFIED = 0;
+  MODE_SA = 1;
+  MODE_NSA = 2;
+  MODE_LTE = 3;
+  MODE_OTHER = 4;
+}
+
+enum PeerStatus {
+  PEER_NOT_CONFIGURED = 0;
+  PEER_NOT_CHECKED = 1;
+  PEER_REACHABLE = 2;
+  PEER_UNREACHABLE = 3;
+}
+
+message DialerConfig {
+  string apn = 1;
+  bool enabled = 2;
+  // 由下位机生成，使用 expected_revision 进行并发更新检查。
+  uint64 revision = 3;
+  // 两项均为空时不探测。探测目标为现场授权的专网 IPv4/TCP 端点。
+  string probe_address = 4;
+  uint32 probe_port = 5;
+}
+
+message SetConfigRequest {
+  DialerConfig config = 1;
+  optional uint64 expected_revision = 2;
+}
+
+message DialerStatus {
+  DialPhase phase = 1;
+  NetworkMode requested_mode = 2;
+  NetworkMode serving_mode = 3;
+  string operator_name = 4;
+  bool sim_ready = 5;
+  bool registered = 6;
+  string interface_name = 7;
+  string ipv4 = 8;
+  string effective_apn = 9;
+  uint32 attempt = 10;
+  string detail = 11;
+  string last_error = 12;
+  string last_error_code = 13;
+  DialPhase last_error_phase = 14;
+  int64 last_error_unix_ms = 15;
+  PeerStatus peer_status = 16;
+  uint64 config_revision = 17;
+  optional int32 rssi_dbm = 18;
+  string fallback_reason = 19;
+  bool modem_present = 20;
+}
+
+// 专网蜂窝拨号的配置和运行状态接口。
+service CellularDialerService {
+  // 读取设备保存的配置，非流式且幂等，无硬件操作或持久化副作用。
+  // 未配置时返回禁用状态、修订号 0。
+  rpc GetConfig(Empty) returns (DialerConfig);
+  // 校验并持久化配置，然后异步应用，非流式，重复提交相同配置幂等。
+  // enabled 控制是否启停拨号。配置修订冲突返回 ABORTED，参数错误返回 INVALID_ARGUMENT。
+  rpc SetConfig(SetConfigRequest) returns (DialerConfig);
+  // 读取拨号快照，非流式且幂等，不发起现场探测或修改配置。
+  // 取址和专网目标可达性分别报告。
+  rpc GetStatus(Empty) returns (DialerStatus);
+}
