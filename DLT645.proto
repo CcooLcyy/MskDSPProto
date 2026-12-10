@@ -269,6 +269,15 @@ message UpsertPointTableRequest {
   repeated Block blocks = 4;
 }
 
+message AppendPointTableRequest {
+  string conn_name = 1;
+  repeated Point points = 2;
+  repeated Block blocks = 3;
+  // 上位机预览模板时所选连接的身份和完整配置，必须与当前连接一致。
+  uint32 expected_conn_id = 4;
+  LinkConfig expected_link_config = 5;
+}
+
 message GetPointTableRequest {
   string conn_name = 1;
 }
@@ -328,6 +337,13 @@ service DLT645Service {
   // - 约束：仅允许在链路停止状态下更新（运行中返回 FAILED_PRECONDITION）。
   // - 成功返回仅表示点表/数据块已生效并完成必要落盘与标签同步，不会自动启动链路连接功能。
   rpc UpsertPointTable(UpsertPointTableRequest) returns (Empty);
+  // 上位机将已选模板中的单点和数据块一次性追加到已停止的 PCD 连接，保留原点表。
+  // 单次调用；成功后落盘并同步 DataCenter 标签，不启动连接功能。重复追加返回 ALREADY_EXISTS。
+  // 校验整批定义与标签、DI（不区分大小写）冲突后才写入。
+  // - INVALID_ARGUMENT：缺少连接快照、追加内容为空或定义非法；ALREADY_EXISTS：标签或地址冲突。
+  // - NOT_FOUND：连接已不存在；ABORTED：连接身份或配置已变化。
+  // - FAILED_PRECONDITION：连接非 PCD、正在运行、后台档案重试或待删除。
+  rpc AppendPointTable(AppendPointTableRequest) returns (Empty);
   // 获取点表（tag <-> di 映射）。
   // 常见错误：NOT_FOUND（conn_name 不存在）、INVALID_ARGUMENT（conn_name 为空）。
   rpc GetPointTable(GetPointTableRequest) returns (PointTable);
