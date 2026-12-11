@@ -90,6 +90,8 @@ message LinkConfig {
 
   // 服务端等待首次 STARTDT 时是否启用建链超时告警。客户端始终检查。
   bool require_peer_online = 16;
+  // 从站重连补传未确认 SOE，默认关闭。仅补传本次开启期间产生的事件。
+  bool soe_replay_enabled = 17;
 }
 
 message LinkInfo {
@@ -109,6 +111,8 @@ message PersistedLink {
   uint32 conn_id = 2;
   // true 表示上次删除 DataCenter 失败，重启后仍保持待删除态，阻止模块自动启动或手工启动链路功能。
   bool pending_delete = 3;
+  // 内部补传批次，跨重启保留。
+  uint64 soe_replay_generation = 4;
 }
 
 // IEC104 链路配置集合（用于本地落盘持久化）。
@@ -210,6 +214,8 @@ message Point {
   bool fixed_value_enabled = 13;
   // 固定的 IEC104 报文数值，启用时绕过 scale/offset；FLOAT 必须为有限单精度范围，SINGLE 仅允许 0/1。
   double fixed_value = 14;
+  // 从站单点遥信分合变位是否产生 SOE；旧点表缺省时兼容开启。
+  optional bool soe_enabled = 15;
 }
 
 message UpsertPointTableRequest {
