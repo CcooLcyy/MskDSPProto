@@ -355,6 +355,37 @@ message QuerySoeResponse {
   uint32 unacknowledged_count = 5;
 }
 
+// 实时查看一条 IEC104 链路的报文及通信事件。
+message SubscribeFramesRequest {
+  // 必填，已配置的 IEC104 链路名称。
+  string conn_name = 1;
+}
+
+// 报文订阅的事件类型，方向以下位机为准。
+enum FrameEventKind {
+  FRAME_EVENT_KIND_UNSPECIFIED = 0;
+  FRAME_EVENT_KIND_READY = 1;
+  FRAME_EVENT_KIND_RX = 2;
+  FRAME_EVENT_KIND_TX = 3;
+  FRAME_EVENT_KIND_WRITE_ERROR = 4;
+  FRAME_EVENT_KIND_DISCONNECTED = 5;
+  FRAME_EVENT_KIND_DROPPED = 6;
+}
+
+// 实时事件，由下位机 IEC104 会话生成或订阅处理线程报告。
+message FrameEvent {
+  string conn_name = 1;
+  // 下位机记录事件的 Unix 毫秒时标。
+  int64 timestamp_ms = 2;
+  FrameEventKind kind = 3;
+  // RX 为拼装完成的原始 APDU，TX 为完成本机套接字写入的原始 APDU。
+  bytes apdu = 4;
+  // 写入失败或断开时的说明。
+  string detail = 5;
+  // DROPPED 事件中自上次报告以来丢弃的监看记录数。
+  uint64 dropped_count = 6;
+}
+
 // IEC104 模块对外 gRPC 服务（控制面）：用于上位机配置链路与点表、以及启停链路。
 // 数据面通过 DataCenter 完成转发闭环：STATION_ROLE_MASTER 收到点值后 Publish，STATION_ROLE_SLAVE 通过 Subscribe/GetLatest 上送与总召。
 service IEC104Service {
@@ -437,4 +468,9 @@ service IEC104Service {
   // - page_size 为 1～8000，0 使用服务端默认值；超出范围返回 INVALID_ARGUMENT。
   // - next_event_sequence/has_more 用于向更早记录翻页；链路不存在返回 NOT_FOUND，查询参数非法返回 INVALID_ARGUMENT。
   rpc QuerySoe(QuerySoeRequest) returns (QuerySoeResponse);
+  // 只读服务端流，订阅指定链路自建立订阅起的报文与诊断事件，不落盘且不触发链路启停。
+  // 接受订阅后先发 READY，TCP 会话断开后可继续接收重建后的报文。客户端可取消以释放订阅。
+  // 监看队列积压时丢弃监看记录并通过 DROPPED 报告。缺少连接名返回 INVALID_ARGUMENT，
+  // 连接不存在返回 NOT_FOUND，达到订阅数上限返回 RESOURCE_EXHAUSTED。
+  rpc SubscribeFrames(SubscribeFramesRequest) returns (stream FrameEvent);
 }
