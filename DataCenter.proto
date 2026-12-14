@@ -299,6 +299,45 @@ message GetSourceLatestResponse {
   repeated SourcePointUpdate updates = 1;
 }
 
+message ReadVisiblePointsRequest {
+  uint32 conn_id = 1;
+  // 首次请求给出有序、非空且不重复的可见点名，最多 512 个。后续请求省略。
+  repeated string tags = 2;
+  // false 读取源端，true 读取路由后的目的端。
+  bool destination = 3;
+  // 游标绑定当前视图，切换设备、连接、方向或点名集合及顺序时必须清空。
+  string cursor = 4;
+}
+
+message VisiblePointChange {
+  // 下标从 0 开始，对应首次请求的 tags。
+  uint32 index = 1;
+  PointValue value = 2;
+  int64 ts_ms = 3;
+  Quality quality = 4;
+  optional uint32 quality_flags = 5;
+  // 之前存在、现已从缓存移除，客户端应清空本点。
+  bool removed = 6;
+  // 目的端无源端序号，固定为 0。仅序号变化不触发传输。
+  uint64 sequence = 7;
+}
+
+message VisibleTimeChange {
+  uint32 index = 1;
+  int64 ts_ms = 2;
+}
+
+message ReadVisiblePointsResponse {
+  // 不透明的内存游标，客户端只在完整应用本批变更后使用。为空时下次发起首读。
+  string cursor = 1;
+  // 首次返回已缓存点；增量只返回值或品质变更、新增及删除。
+  repeated VisiblePointChange changes = 2;
+  // 仅时间戳变化的点，不重复发送值。
+  repeated VisibleTimeChange times = 3;
+  // 内存基线已失效。丢弃旧游标，以同一视图的点名重新读取。
+  bool reset_required = 4;
+}
+
 // DataCenter 路由转发吞吐量的单秒采样。
 message ThroughputSample {
   // 该秒采样的起始时间戳（毫秒）。
@@ -434,4 +473,10 @@ service DataCenterService {
   // - 背压：客户端消费过慢时服务端会丢弃过旧消息以限制队列增长（不保证每条更新都可达）。
   // - 常见错误：INVALID_ARGUMENT（conn_id=0 或 tags 含空字符串）。
   rpc Subscribe(SubscribeRequest) returns (stream PointUpdate);
+
+  // 一元读取当前视图的点值，不发布、不落盘、不改变采集或路由。首次按点名取快照，
+  // 后续使用最近一次返回的游标串行读取；变化会推进内存基线，重复使用旧游标可要求重置。
+  // INVALID_ARGUMENT 表示连接号或标签参数无效，NOT_FOUND 表示首读连接不存在。
+  // 断线、服务重启或游标失效后应重新首读，旧设备不支持时使用原快照接口。
+  rpc ReadVisiblePoints(ReadVisiblePointsRequest) returns (ReadVisiblePointsResponse);
 }

@@ -479,4 +479,23 @@ service IEC104Service {
   // 监看队列积压时丢弃监看记录并通过 DROPPED 报告。缺少连接名返回 INVALID_ARGUMENT，
   // 连接不存在返回 NOT_FOUND，达到订阅数上限返回 RESOURCE_EXHAUSTED。
   rpc SubscribeFrames(SubscribeFramesRequest) returns (stream FrameEvent);
+
+  // 配置页一元增量读取，不改变业务状态、不落盘、不启停连接，可重复查询。
+  // 空游标、过期游标或基线不可用时返回完整列表，客户端按 full 判断替换或合并。
+  // 模块不可用或底层读取失败时沿用 ListLinks 的错误；旧设备不支持时回退 ListLinks。
+  rpc ListLinkChanges(ListLinkChangesRequest) returns (ListLinkChangesResponse);
+}
+
+message ListLinkChangesRequest {
+  // 仅可在同一设备的本服务内使用，首次读取或丢失本地基线时留空。
+  string cursor = 1;
+}
+
+message ListLinkChangesResponse {
+  string cursor = 1;
+  bool full = 2;
+  // 全量、新增或配置变更时带完整配置。仅状态改变时省略 config，按 conn_id
+  // 保留旧配置并覆盖其余全部字段（包括零值和空错误）。顺序不作为标识。
+  repeated LinkInfo links = 3;
+  repeated uint32 removed_conn_ids = 4;
 }
