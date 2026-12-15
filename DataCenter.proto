@@ -189,6 +189,30 @@ message DataCenterState {
   uint32 schema_version = 4;
 }
 
+// AGC 成员有功设点的可选关联信息，不改变原有设点的值、时间戳或品质。
+// 仅用于当前运行期的调度和反馈匹配，不作为设备写应答或授权依据。
+message AgcPowerDispatch {
+  // AGC 为本次成员设点分配的唯一标识，不能用组目标值代替。
+  string token = 1;
+  // 控制组内与此设点配对的实际有功量测标签。
+  string measurement_tag = 2;
+  // 仅绝对值允许后续同源同目标的设点取代尚未提交的旧值。
+  bool absolute = 3;
+  // 下列三项由 DataCenter 按有效路由填写，发布方留空。
+  uint32 measurement_conn_id = 4;
+  string measurement_point = 5;
+  uint64 route_revision = 6;
+}
+
+// RTU 写应答后新采集的有功量测。仅实时转发给仍匹配的控制组量测端点。
+// 同一设点的多笔实测可以共用标识，由采样时间区分新旧，快照不带本字段。
+message AgcPowerFeedback {
+  string token = 1;
+  uint32 group_conn_id = 2;
+  string measurement_tag = 3;
+  uint64 route_revision = 4;
+}
+
 // 发布点值（源连接/点）
 message PublishRequest {
   uint32     conn_id  = 1;
@@ -201,6 +225,9 @@ message PublishRequest {
   // 存在时兼容摘要：含 INVALID 为 BAD，其余非零为 UNCERTAIN，零为 GOOD。
   // quality 可填 UNSPECIFIED 由 DataCenter 补齐；明确摘要矛盾时返回 INVALID_ARGUMENT。
   optional uint32 quality_flags = 6;
+  // 仅 AGC 成员有功设点或与其关联的写后实测使用，两种信息互斥。
+  AgcPowerDispatch agc_dispatch = 20;
+  AgcPowerFeedback agc_feedback = 21;
 }
 
 message BatchPublishRequest {
@@ -257,6 +284,9 @@ message PointUpdate {
   Quality    quality = 7;
   // 保留生产者提供明细的存在性；缺席与显式零不同，未知位不截断。
   optional uint32 quality_flags = 8;
+  // 仅经 DataCenter 确认双向配对的目标端点会收到关联信息。
+  AgcPowerDispatch agc_dispatch = 20;
+  AgcPowerFeedback agc_feedback = 21;
 }
 
 // 源端点最新值更新（用于实时监视，不依赖路由）。
