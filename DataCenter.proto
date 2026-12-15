@@ -204,6 +204,19 @@ message AgcPowerDispatch {
   uint64 route_revision = 6;
 }
 
+// 本次绝对设点成功写入的整数寄存器所能表示的工程量。仅用于补偿分配。
+// 测量值仍来自独立的实测读点，不能用编码设点替代实测。
+message AgcPowerWriteGrid {
+  // 相邻整数码之间的正工程量步长，采用 Decimal20 文本。
+  string step_decimal = 1;
+  // 实际写入的整数码按写点倍率、偏移换算所得的工程设点。
+  string setpoint_decimal = 2;
+  // 从本次整数码出发，按工程值增、减方向分别还能走多少个整步。
+  // 16 位时两者和为 65535，32 位时为 4294967295，负倍率时方向对调。
+  uint32 increase_steps = 3;
+  uint32 decrease_steps = 4;
+}
+
 // RTU 写应答后新采集的有功量测。仅实时转发给仍匹配的控制组量测端点。
 // 同一设点的多笔实测可以共用标识，由采样时间区分新旧，快照不带本字段。
 message AgcPowerFeedback {
@@ -211,6 +224,8 @@ message AgcPowerFeedback {
   uint32 group_conn_id = 2;
   string measurement_tag = 3;
   uint64 route_revision = 4;
+  // 整数寄存器绝对写点可选。缺席表示步长未知，禁止按默认倍率推测。
+  AgcPowerWriteGrid write_grid = 5;
 }
 
 // 发布点值（源连接/点）
