@@ -27,7 +27,7 @@ enum QualityFlag {
 // 同步命令执行结果。
 enum CommandStatus {
   COMMAND_STATUS_UNSPECIFIED = 0;
-  // 目标模块已接受并执行命令。
+  // 目标模块已接受命令。周期调节可能仍在等待下发，设备执行结果需查看反馈。
   COMMAND_ACCEPTED = 1;
   // 目标模块明确拒绝命令。
   COMMAND_REJECTED = 2;
@@ -249,6 +249,32 @@ message BatchPublishRequest {
   repeated PublishRequest points = 1;
 }
 
+// 上位机确认的控制组命令参数。目标模块在执行锁内与当前配置核对，禁止沿用过期语义。
+message AgvcSetpointSpec {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    ACTIVE_POWER = 1;    // AGC 总有功
+    REACTIVE_POWER = 2;  // AVC 总无功
+    VOLTAGE = 3;         // AVC 目标电压
+  }
+  Kind kind = 1;
+  bool delta = 2;        // 电压只允许绝对值
+  uint32 delta_base = 3; // 与 AGC/AVC DeltaBase 一致，绝对值填 0
+  string base_tag = 4;   // 仅指定点增量基准使用
+  string unit = 5;       // 控制组输入点原始单位
+  string scale_decimal = 6;  // 输入倍率，0 视作 1
+  string offset_decimal = 7; // 输入偏移，增量反算不叠加偏移
+  uint32 control_mode = 8;   // 与 AGC/AVC ControlMode 一致
+}
+
+// 在线上位机单次远方调节。来源、时间和品质由 DataCenter 生成，不创建协议连接及路由。
+message AgvcSetpointRequest {
+  Endpoint dst = 1; // 模块、组名、非零连接编号与当前命令标签必须同时匹配
+  string engineering_value_decimal = 2; // 用户确认的工程量或工程量增量，禁止静默损失精度
+  string request_id = 3; // 供日志关联，不提供去重或幂等保证
+  AgvcSetpointSpec spec = 4;
+}
+
 // 同步命令执行请求：由协议模块发起，DataCenter 按路由转交目标模块。
 message ExecuteCommandRequest {
   Endpoint src = 1;
@@ -264,6 +290,9 @@ message ExecuteCommandRequest {
   Endpoint dst = 7;
   // 品质位及摘要校验规则与 PublishRequest 相同；校验通过后才调用目标执行器。
   optional uint32 quality_flags = 8;
+  // 仅 DataCenter 由 ExecuteAgvcSetpoint 转交 AGC/AVC 时填写，value 已反算为命令点输入。
+  // 外部调用 DataCenterService.ExecuteCommand 时禁止填写此字段。
+  AgvcSetpointSpec agvc_setpoint_spec = 9;
 }
 
 // 同步命令执行响应。
@@ -408,10 +437,16 @@ message ThroughputSnapshot {
 // 通用同步命令执行服务：需要参与协议级命令确认的模块实现该服务。
 service CommandExecutor {
   // 同步校验并执行一个命令点。
-  // - ACCEPTED：命令已被目标模块接受并执行。
+  // - ACCEPTED：目标模块已接受命令，周期调节可能仍在等待下发。
   // - REJECTED：命令被目标模块按业务规则拒绝，reason/reject_code 给出原因。
   // - TARGET_UNAVAILABLE/TIMEOUT/INTERNAL_ERROR：命令未确认执行成功，协议模块应按失败处理。
   rpc ExecuteCommand(ExecuteCommandRequest) returns (ExecuteCommandResponse);
+
+  // DataCenter 向 AGC/AVC 转交含确认参数的上位机数值命令。非流式、非幂等，不保存配置。
+  // - 缺少 agvc_setpoint_spec 返回 INVALID_ARGUMENT，参数已变化返回 COMMAND_REJECTED。
+  // - 校验通过后复用 ExecuteCommand 的远方调节和回执语义，可能下发成员设点。
+  // - 旧模块返回 UNIMPLEMENTED。禁止改用 ExecuteCommand 重发，以免忽略参数校验。
+  rpc ExecuteBoundAgvcSetpoint(ExecuteCommandRequest) returns (ExecuteCommandResponse);
 }
 
 // 数据中心服务：进程内“数据总线/转发枢纽”。
@@ -487,6 +522,13 @@ service DataCenterService {
   // - 若没有路由、多路由、目标不可达或目标拒绝，返回 ExecuteCommandResponse.status 表示失败原因。
   // - ACCEPTED 时会更新目的端点最新值缓存；REJECTED 不更新命令输入缓存。
   rpc ExecuteCommand(ExecuteCommandRequest) returns (ExecuteCommandResponse);
+
+  // 在线上位机向单个 AGC/AVC 组下发远方数值指令。非流式、非幂等，尤其禁止自动重试增量。
+  // - 与协议命令共用目标连接队列和已接受输入缓存，不修改路由或配置，不切换远方权限。
+  // - ACCEPTED 不保证设备执行完毕。响应中的目标和限值为总有功或总无功，电压指令也返回总无功。
+  // - 非法请求或无法精确换算返回 INVALID_ARGUMENT，目标过期或业务拒绝返回 COMMAND_REJECTED。
+  // - 超时、取消或执行后缓存失败时结果未确认，调用方须核对运行反馈。
+  rpc ExecuteAgvcSetpoint(AgvcSetpointRequest) returns (ExecuteCommandResponse);
 
   // 批量发布（减少 RPC 次数）；语义与 Publish 等价。
   // - 原子校验：会先校验所有 points 的 conn_id/tag/value/连接与目的路由；若任一不合法则整批失败（不产生任何源端或目的端更新）。
