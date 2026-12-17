@@ -84,6 +84,8 @@ message ConnectionInfo {
   uint32 conn_id     = 1;
   string module_name = 2;
   string conn_name   = 3;
+  // 仅 ListConnections 返回当前去重后的注册标签数。未注册时显式为 0，旧设备缺席。更新和落盘忽略此字段。
+  optional uint32 tag_count = 4;
 }
 
 // 连接主键（用于分配/查询 conn_id）
@@ -169,10 +171,15 @@ message ListRoutesRequest {
   string src_tag     = 2;
   uint32 dst_conn_id = 3;
   string dst_tag     = 4;
+  // 可选。只含 routes 的完整 ListRoutesResponse 的 Protobuf 二进制编码的 SHA-256 原始值（32 字节）。
+  // 使用过滤后结果，包含当前 conn_id，按源模块名、源连接名、源标签、目标模块名、目标连接名、目标标签的 UTF-8 字节升序排列。
+  bytes known_routes_sha256 = 5;
 }
 
 message ListRoutesResponse {
   repeated Route routes = 1;
+  // true 表示请求摘要与实际查询结果一致，省略 routes。false 或缺席时以 routes 为准，包括空列表。
+  bool not_modified = 2;
 }
 
 // 路由配置（用于落盘持久化）
@@ -460,6 +467,7 @@ service DataCenterService {
   rpc UpsertConnection(UpsertConnectionRequest) returns (Empty);
 
   // 列出连接注册表中的全部连接信息（用于 UI 展示/校验）。
+  // - 幂等只读，返回各连接当前的 tag_count，不修改或保存配置。旧设备缺少计数时可按需调用 GetConnTags。
   rpc ListConnections(Empty) returns (ListConnectionsResponse);
 
   // conn_id 分配器：按 (module_name, conn_name) 查询/创建稳定的 conn_id（全局唯一，可持久化）。
@@ -508,6 +516,8 @@ service DataCenterService {
   rpc DeleteRoutes(DeleteRoutesRequest) returns (Empty);
 
   // 查询路由列表；支持按 src/dst 的 conn_id/tag 做可选过滤（0/空表示不滤）；响应会尽量同时返回 conn_id 与稳定连接主键。
+  // - 幂等只读，保存后可提交预期列表摘要。只有 not_modified=true 时可复用本次请求对应的完整列表。
+  // - 摘要缺席、长度错误、计算失败或不匹配时仍返回完整查询结果，不因摘要错误拒绝请求，不改配置、不落盘。
   rpc ListRoutes(ListRoutesRequest) returns (ListRoutesResponse);
 
   // 发布单点数据（源端点）：DataCenter 无条件更新源端“最新值缓存”，再按路由生成 PointUpdate，并写入目的端点“最新值缓存”，同时推送订阅者。
