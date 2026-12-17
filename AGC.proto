@@ -135,6 +135,9 @@ message GroupConfig {
   // 直周期模式下相邻控制命令的最小时间间隔，单位秒。
   double command_control_period_seconds = 9;
   UpperLimitPolicy upper_limit_policy = 10;
+  // 成员绝对设点同值刷新间隔（秒）。支持此配置时，0 或缺省关闭，正值只在正常发布时检查。
+  // 旧设备可能不返回此字段，也可能原样透传，须以 GroupInfo 中的只读能力标志为准。
+  optional uint32 setpoint_refresh_interval_seconds = 11;
 
   reserved 3;
   reserved "loop";
@@ -205,6 +208,8 @@ message GroupInfo {
   // 当前运行时控制状态；不落盘，创建或恢复时默认均为 true。
   bool function_enabled = 6;
   bool remote_enabled = 7;
+  // 只读。支持配置同值刷新间隔时返回 true 并显式返回间隔值，旧设备缺省为 false。
+  bool supports_setpoint_refresh_interval = 8;
 }
 
 message UpsertGroupRequest {
