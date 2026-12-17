@@ -180,9 +180,9 @@ enum DefaultPointKind {
   DEFAULT_POINT_KIND_FUNCTION_ENABLE     = 7;
   // 控制组是否允许远方命令（BOOL，默认 true）。
   DEFAULT_POINT_KIND_REMOTE_OPERATION    = 8;
-  // 只读 BOOL 遥信：全部可控成员当前已发布的绝对设定值均达到有效上限。
+  // 只读 BOOL 遥信，最近接受的总有功目标大于或等于当前可调上限时置位，限值变化时重判。
   DEFAULT_POINT_KIND_INCREASE_BLOCK      = 9;
-  // 只读 BOOL 遥信：全部可控成员当前已发布的绝对设定值均达到下限。
+  // 只读 BOOL 遥信，最近接受的总有功目标小于或等于当前可调下限时置位，限值变化时重判。
   DEFAULT_POINT_KIND_DECREASE_BLOCK      = 10;
 }
 
