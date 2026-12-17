@@ -196,6 +196,15 @@ message DataCenterState {
   uint32 schema_version = 4;
 }
 
+// 本次写后回读使用的成员量测换算参数。均采用 Decimal20 文本，不改变读点上送值。
+message AgcPowerReadTarget {
+  // 已解码读点值乘以有效倍率并加偏移得到 kW，单位换算为恒等时显式填写 1 和 0。
+  string scale_decimal = 1;
+  string offset_decimal = 2;
+  // 仅增量写填写该成员的绝对目标。绝对写按实际编码后的设点判断，忽略此字段。
+  string absolute_target_kw_decimal = 3;
+}
+
 // AGC 成员有功设点的可选关联信息，不改变原有设点的值、时间戳或品质。
 // 仅用于当前运行期的调度和反馈匹配，不作为设备写应答或授权依据。
 message AgcPowerDispatch {
@@ -209,9 +218,11 @@ message AgcPowerDispatch {
   uint32 measurement_conn_id = 4;
   string measurement_point = 5;
   uint64 route_revision = 6;
+  // 由 AGC 在成员量测关系唯一时提供。缺失时沿用连续两笔同值停止补读的规则。
+  AgcPowerReadTarget read_target = 7;
 }
 
-// 本次绝对设点成功写入的整数寄存器所能表示的工程量。仅用于补偿分配。
+// 本次绝对设点成功写入的整数寄存器所能表示的工程量。用于到位判断及补偿分配。
 // 测量值仍来自独立的实测读点，不能用编码设点替代实测。
 message AgcPowerWriteGrid {
   // 相邻整数码之间的正工程量步长，采用 Decimal20 文本。
