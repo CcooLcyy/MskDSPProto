@@ -214,7 +214,7 @@ message Point {
   double deadband = 8;
   // 位解析字节索引（0 表示数据域第 1 个字节）；仅 DATA_TYPE_BOOL 且 bit_index 已设置时生效。
   optional uint32 byte_index = 9;
-  // 位索引（0 表示最低有效位）；仅 DATA_TYPE_BOOL 生效。未设置时保持旧行为：整个首字节非 0 即 true。
+  // 位索引（0 表示最低有效位），仅 DATA_TYPE_BOOL 生效。未取位且未配置枚举时按首字节非 0 解析。
   optional uint32 bit_index = 10;
   // 十进制标度文本，非空时优先于 scale；允许普通十进制或科学计数法，超过 20 位小数按半数远离零量化，回读固定保留 20 位小数。
   string scale_decimal = 11;
@@ -222,6 +222,10 @@ message Point {
   string offset_decimal = 12;
   // 十进制死区文本，非空时优先于 deadband；允许普通十进制或科学计数法，超过 20 位小数按半数远离零量化，回读固定保留 20 位小数。
   string deadband_decimal = 13;
+  // 只读、2 字节 BOOL 单点的枚举掩码，取值 1 至 65535。必须与 enum_value 成对配置，禁止同时设置 byte_index 或 bit_index。
+  optional uint32 enum_mask = 14;
+  // 枚举匹配值，掩码外的位必须为 0。原始字按低字节在前解析，(原始字 & enum_mask) == enum_value 时为真。匹配 0 也需显式填写。
+  optional uint32 enum_value = 15;
 }
 
 // 数据块子项定义（按表格顺序拼接，不包含 DI）
@@ -339,7 +343,7 @@ service DLT645Service {
   rpc UpsertPointTable(UpsertPointTableRequest) returns (Empty);
   // 上位机将已选模板中的单点和数据块一次性追加到已停止的 PCD 连接，保留原点表。
   // 单次调用；成功后落盘并同步 DataCenter 标签，不启动连接功能。重复追加返回 ALREADY_EXISTS。
-  // 校验整批定义与标签、DI（不区分大小写）冲突后才写入。
+  // 校验整批定义与标签、DI（不区分大小写）冲突后才写入。同长度的只读 BOOL 单点可共用 DI，取位位置或枚举匹配条件不得重复。
   // - INVALID_ARGUMENT：缺少连接快照、追加内容为空或定义非法；ALREADY_EXISTS：标签或地址冲突。
   // - NOT_FOUND：连接已不存在；ABORTED：连接身份或配置已变化。
   // - FAILED_PRECONDITION：连接非 PCD、正在运行、后台档案重试或待删除。
