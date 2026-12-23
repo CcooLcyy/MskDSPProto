@@ -201,8 +201,15 @@ message StopLinkRequest {
   string conn_name = 1;
 }
 
+// 仅模块恢复连接期间存在。计数表示持久化记录的处理进度，不代表轮询或通信成功。
+message LinkRestoreProgress {
+  uint32 processed = 1; // 已处理记录数，包括跳过的记录
+  uint32 total = 2;     // 持久化记录总数，尚未读到数量时为 0
+}
+
 message ListLinksResponse {
   repeated LinkInfo links = 1;
+  LinkRestoreProgress restore_progress = 2;
 }
 
 enum FunctionCode {
@@ -343,7 +350,8 @@ service ModbusRTUService {
   // 查询单条链路信息（配置 + 运行态）。
   // - 常见错误：NOT_FOUND（conn_name 不存在）、INVALID_ARGUMENT（conn_name 为空）。
   rpc GetLink(GetLinkRequest) returns (LinkInfo);
-  // 列出全部链路信息（配置 + 运行态）。
+  // 一元只读、幂等地列出已发布的链路信息（配置 + 运行态），不落盘、不启停连接。
+  // 恢复期间同时返回进度，不公开临时链路。模块未就绪返回 FAILED_PRECONDITION。
   rpc ListLinks(Empty) returns (ListLinksResponse);
   // 删除一条链路：先停止轮询，再请求 DataCenter 删除对应连接（按 (module_name="ModbusRTU", conn_name)）。
   // - 若 DataCenter 删除失败（非 NOT_FOUND），会保留本地配置并标记为 PENDING_DELETE，同时返回错误码。
@@ -377,6 +385,7 @@ service ModbusRTUService {
 
   // 配置页一元增量读取，不改变业务状态、不落盘、不启停连接，可重复查询。
   // 空游标、过期游标或基线不可用时返回完整列表，客户端按 full 判断替换或合并。
+  // 恢复进度独立于游标，按当前响应替换，字段缺席时清除上次进度。
   // 模块不可用或底层读取失败时沿用 ListLinks 的错误；旧设备不支持时回退 ListLinks。
   rpc ListLinkChanges(ListLinkChangesRequest) returns (ListLinkChangesResponse);
 }
@@ -393,4 +402,5 @@ message ListLinkChangesResponse {
   // 保留旧配置并覆盖其余全部字段（包括零值和空错误）。顺序不作为标识。
   repeated LinkInfo links = 3;
   repeated uint32 removed_conn_ids = 4;
+  LinkRestoreProgress restore_progress = 5;
 }

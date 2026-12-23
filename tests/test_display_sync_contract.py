@@ -59,6 +59,20 @@ class DisplaySyncContractTests(unittest.TestCase):
                 self.assertEqual(response.links[0].conn_id, 7)
                 self.assertEqual(list(response.removed_conn_ids), [9])
 
+    # 仅 RTU 恢复期间传进度，数量未知的空消息和恢复完成时缺少消息可以区分。
+    def test_rtu_restore_progress_is_independent_of_link_rows(self):
+        for kind, prefix in (("ListLinksResponse", "12"), ("ListLinkChangesResponse", "2a")):
+            with self.subTest(kind=kind):
+                response = self.message("ModbusRTU", kind)
+                self.assertFalse(response.FromString(b"").HasField("restore_progress"))
+                pending = response.FromString(bytes.fromhex(prefix + "00"))
+                self.assertTrue(pending.HasField("restore_progress"))
+                self.assertEqual(pending.restore_progress.total, 0)
+                restoring = response.FromString(bytes.fromhex(prefix + "050865108601"))
+                self.assertEqual(restoring.restore_progress.processed, 101)
+                self.assertEqual(restoring.restore_progress.total, 134)
+                self.assertEqual(len(restoring.links), 0)
+
     # 后续请求省略标签，源端和目的端共享零基序号；时间增量不得误判为删除。
     def test_visible_point_delta(self):
         service = self.service("DataCenter")

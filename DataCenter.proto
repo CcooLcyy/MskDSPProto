@@ -504,7 +504,8 @@ service DataCenterService {
   // - 请求使用当前 conn_id，DataCenter 会先解析为 (module_name, conn_name)，持久化时以稳定连接主键保存。
   // - replace=true：覆盖该稳定连接主键的全部 tags；false：增量追加 tags。
   // - 常见错误：INVALID_ARGUMENT（conn_id=0 或 tags 含空字符串）、NOT_FOUND（conn_id 未注册）。
-  // - 副作用：成功后会触发完整状态单文件落盘（失败返回 INTERNAL；内存不回滚）。
+  // - 首次注册、标签集合或路由发生变化、存在待落盘状态时保存完整状态。其余情况跳过保存。
+  // - 保存失败返回 INTERNAL，内存不回滚。再次注册相同标签仍会重试保存。
   rpc UpsertConnTags(UpsertConnTagsRequest) returns (Empty);
 
   // 获取某连接的连接标签注册表（tag 列表）。
