@@ -367,6 +367,14 @@ message SubscribeFramesRequest {
   string conn_name = 1;
 }
 
+// 桌面上位机每次设备会话仅使用一条流，同时监看已有和后续新增的所有连接。
+message SubscribeAllFramesRequest {
+  // 初次订阅留空，从 READY 对应的当前位置开始。短时重连带上一次 READY 的标识。
+  string capture_id = 1;
+  // 上位机已连续处理的全局末序号，包含已明确报告的缺口。只对同一采集实例有效。
+  uint64 after_sequence = 2;
+}
+
 // 报文订阅的事件类型，方向以下位机为准。
 enum FrameEventKind {
   FRAME_EVENT_KIND_UNSPECIFIED = 0;
@@ -390,6 +398,13 @@ message FrameEvent {
   string detail = 5;
   // DROPPED 事件中自上次报告以来丢弃的监看记录数。
   uint64 dropped_count = 6;
+  // 全连接订阅的采集实例标识，READY 必填，后续事件可沿用首条标识。
+  string capture_id = 7;
+  // 采集实例内跨连接递增，与 IEC104 帧序号无关。READY 为起始游标，
+  // DROPPED 为本次跳过的末序号，其他记录为自身序号。旧单连接接口可留零。
+  uint64 sequence = 8;
+  // 全连接订阅按此编号区分链路。READY 和无法归属单条连接的缺口为零。
+  uint32 conn_id = 9;
 }
 
 // IEC104 模块对外 gRPC 服务（控制面）：用于上位机配置链路与点表、以及启停链路。
@@ -479,6 +494,13 @@ service IEC104Service {
   // 监看队列积压时丢弃监看记录并通过 DROPPED 报告。缺少连接名返回 INVALID_ARGUMENT，
   // 连接不存在返回 NOT_FOUND，达到订阅数上限返回 RESOURCE_EXHAUSTED。
   rpc SubscribeFrames(SubscribeFramesRequest) returns (stream FrameEvent);
+
+  // 只读服务端流。在线设备会话从 READY 起覆盖全部链路，不启停连接，不落盘。
+  // 同实例重订从 after_sequence 的下一条继续，已覆盖的区间用 DROPPED 报告。
+  // 实例过期或重建时返回新标识和当前游标，客户端须标记历史可能不连续。
+  // 可重复订阅，每次占用独立名额，取消流时释放。非法游标返回 INVALID_ARGUMENT，
+  // 超出共用订阅上限返回 RESOURCE_EXHAUSTED，模块关闭时结束流。
+  rpc SubscribeAllFrames(SubscribeAllFramesRequest) returns (stream FrameEvent);
 
   // 配置页一元增量读取，不改变业务状态、不落盘、不启停连接，可重复查询。
   // 空游标、过期游标或基线不可用时返回完整列表，客户端按 full 判断替换或合并。
