@@ -384,6 +384,8 @@ enum FrameEventKind {
   FRAME_EVENT_KIND_WRITE_ERROR = 4;
   FRAME_EVENT_KIND_DISCONNECTED = 5;
   FRAME_EVENT_KIND_DROPPED = 6;
+  // 仅由全连接订阅的传输线程发送，不属于 IEC104 业务报文，不进入历史。
+  FRAME_EVENT_KIND_HEARTBEAT = 7;
 }
 
 // 实时事件，由下位机 IEC104 会话生成或订阅处理线程报告。
@@ -401,7 +403,7 @@ message FrameEvent {
   // 全连接订阅的采集实例标识，READY 必填，后续事件可沿用首条标识。
   string capture_id = 7;
   // 采集实例内跨连接递增，与 IEC104 帧序号无关。READY 为起始游标，
-  // DROPPED 为本次跳过的末序号，其他记录为自身序号。旧单连接接口可留零。
+  // DROPPED 为本次跳过的末序号，HEARTBEAT 不占序号并填零。旧单连接接口可留零。
   uint64 sequence = 8;
   // 全连接订阅按此编号区分链路。READY 和无法归属单条连接的缺口为零。
   uint32 conn_id = 9;
@@ -498,6 +500,7 @@ service IEC104Service {
   // 只读服务端流。在线设备会话从 READY 起覆盖全部链路，不启停连接，不落盘。
   // 同实例重订从 after_sequence 的下一条继续，已覆盖的区间用 DROPPED 报告。
   // 实例过期或重建时返回新标识和当前游标，客户端须标记历史可能不连续。
+  // 空闲约 3 秒时发送 HEARTBEAT，客户端可在连续 9 秒无事件时按上次游标重订。
   // 可重复订阅，每次占用独立名额，取消流时释放。非法游标返回 INVALID_ARGUMENT，
   // 超出共用订阅上限返回 RESOURCE_EXHAUSTED，模块关闭时结束流。
   rpc SubscribeAllFrames(SubscribeAllFramesRequest) returns (stream FrameEvent);
