@@ -17,6 +17,12 @@ enum StationRole {
   STATION_ROLE_SLAVE       = 2;
 }
 
+// 每条连接只有标准和兼容两种通信模式。默认标准，兼容策略由下位机统一实现。
+enum CommunicationMode {
+  COMMUNICATION_MODE_STANDARD   = 0;
+  COMMUNICATION_MODE_COMPATIBLE = 1;
+}
+
 enum LinkState {
   LINK_STATE_UNSPECIFIED   = 0;
   LINK_STATE_STOPPED       = 1;
@@ -92,6 +98,9 @@ message LinkConfig {
   bool require_peer_online = 16;
   // 从站重连补传未确认 SOE，默认关闭。仅补传本次开启期间产生的事件。
   bool soe_replay_enabled = 17;
+  // 兼容模式允许在有待确认 I 帧时忽略单次越界 S 帧，等待合法累计确认推进。
+  // 新建或加载旧配置时缺省为标准，更新时缺省保留原值，显式传 0 可切回标准。
+  optional CommunicationMode communication_mode = 18;
 }
 
 message LinkInfo {
@@ -149,6 +158,8 @@ message StopLinkRequest {
 
 message ListLinksResponse {
   repeated LinkInfo links = 1;
+  // 下位机独立声明支持通信模式，空列表也有效。不能用未知字段的回显判断支持情况。
+  bool supports_communication_mode = 2;
 }
 
 enum PointType {
@@ -413,6 +424,8 @@ message FrameEvent {
 // 数据面通过 DataCenter 完成转发闭环：STATION_ROLE_MASTER 收到点值后 Publish，STATION_ROLE_SLAVE 通过 Subscribe/GetLatest 上送与总召。
 service IEC104Service {
   // 创建/更新一条 IEC104 链路配置，并为该链路分配/查询 DataCenter 的 conn_id。
+  // - 仅在停止后切换通信模式。运行中更新返回 FAILED_PRECONDITION，模式值非法返回 INVALID_ARGUMENT。
+  // - 写入兼容模式前应通过 ListLinks 确认下位机支持，成功后检查返回的配置。
   // - create_only=true：若 conn_name 已存在（本模块或 DataCenter 注册表中）返回 ALREADY_EXISTS。
   // - role=ROLE_SERVER：会校验 local.port、local.ip，以及可选的主站白名单 remote.ip；不会在配置阶段检查本机是否拥有监听地址、端口是否空闲或是否与其他停止链路冲突；role=ROLE_CLIENT：会校验 remote.ip/remote.port。
   // - 监听地址、端口占用和服务端链路之间的端点冲突在 StartLink 或自动启动时检查；失败只影响启动，不丢弃已保存的链路与点表。
@@ -426,7 +439,7 @@ service IEC104Service {
   // 查询单条链路信息（配置 + 运行态）。
   // - 常见错误：NOT_FOUND（conn_name 不存在）、INVALID_ARGUMENT（conn_name 为空）。
   rpc GetLink(GetLinkRequest) returns (LinkInfo);
-  // 列出全部链路信息（配置 + 运行态）。
+  // 只读列出全部链路信息（配置 + 运行态）和通信模式支持标志，空列表也返回标志。
   rpc ListLinks(Empty) returns (ListLinksResponse);
   // 删除一条链路：先停止链路，再请求 DataCenter 删除对应连接（按 (module_name="IEC104", conn_name)）。
   // - 若 DataCenter 删除失败（非 NOT_FOUND），会保留本地配置并标记为 PENDING_DELETE，同时返回错误码。
