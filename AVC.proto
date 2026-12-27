@@ -232,6 +232,8 @@ message GroupInfo {
   // 当前运行时控制状态；不落盘，创建或恢复时默认均为 true。
   bool function_enabled = 6;
   bool remote_enabled = 7;
+  // 仅在 ListGroups 携带 x-msk-group-summary=1 或 GetGroup 请求摘要时设置。摘要不带成员。
+  optional uint32 summary_member_count = 9;
 }
 
 message UpsertGroupRequest {
@@ -247,6 +249,8 @@ message RenameGroupRequest {
 
 message GetGroupRequest {
   string group_name = 1;
+  // 仅 GetGroup 生效。true 查询当前状态和电压单位等摘要信息，缺省返回完整配置。
+  optional bool summary_only = 2;
 }
 
 message DeleteGroupRequest {
@@ -279,6 +283,7 @@ service AVCService {
   // - 成功返回新的 GroupInfo（config.group_name 为 new_group_name）。
   rpc RenameGroup(RenameGroupRequest) returns (GroupInfo);
   // 查询单个控制组信息（配置 + 运行态）。
+  // - summary_only 为真时省略成员，保留当前组状态、命令类型、voltage_meas 和成员总数。旧端返回完整组。
   // - 返回：GroupInfo（包含默认点列表 default_points，便于上位机发现可直接路由的 AVC 内建点）。
   // - 常见错误：NOT_FOUND（group_name 不存在）、INVALID_ARGUMENT（group_name 为空）。
   rpc GetGroup(GetGroupRequest) returns (GroupInfo);

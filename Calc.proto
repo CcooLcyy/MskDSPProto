@@ -165,6 +165,27 @@ message ListGroupsResponse {
   repeated CalcGroupInfo groups = 1;
 }
 
+// 省略 group_name 时列分组摘要，可搜索组名。指定时只读取该组的计算项窗口和诊断。
+message QueryGroupsRequest {
+  uint32 offset = 1;
+  uint32 limit = 2;
+  string group_name = 3;
+  string search = 4;
+}
+
+message CalcGroupSummary {
+  string group_name = 1;
+  uint32 item_count = 2;
+}
+
+message QueryGroupsResponse {
+  uint32 total = 1;
+  uint64 revision = 2;
+  repeated CalcGroupSummary summaries = 3;
+  // group.config.items 和 group.items 仅含窗口内的行，不可用于整组写入。
+  CalcGroupInfo group = 4;
+}
+
 // Calc 模块对外 gRPC 服务（控制面）：用于上位机管理类型化运算分组与计算项。
 // - 每个 group 通过 DataCenter 分配/持久化一个 conn_id；组内 item 通过固定内建点与外部连接完成路由。
 service CalcService {
@@ -199,4 +220,7 @@ service CalcService {
   // 停止分组功能：停止 DataCenter 订阅与结果发布。
   // - 幂等：重复 StopGroup 不会报错（前提是 group_name 存在）。
   rpc StopGroup(StopGroupRequest) returns (Empty);
+
+  // 单次最多 512 行，长度为零仅计数。保留原整组读取接口。
+  rpc QueryGroups(QueryGroupsRequest) returns (QueryGroupsResponse);
 }

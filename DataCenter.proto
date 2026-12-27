@@ -182,6 +182,54 @@ message ListRoutesResponse {
   bool not_modified = 2;
 }
 
+// 上位机只读窗口。先筛选再分页，offset 为零基行号，limit 为 0 时仅返回数量。
+message QueryPageRequest {
+  enum Kind {
+    UNSPECIFIED = 0;
+    CONNECTIONS = 1;
+    TAGS = 2;
+    ROUTES = 3;
+    MONITOR = 4;
+    // 每个模块只返回编号最小的可见连接，搜索只按模块名匹配。
+    MODULES = 5;
+  }
+  Kind kind = 1;
+  uint32 offset = 2;
+  uint32 limit = 3;
+  // 连接和标签查询可限定连接集合，空表示全部。路由查询保留源或目的编号位于集合内的行。
+  repeated uint32 conn_ids = 4;
+  string module_name = 5;
+  string search = 6;
+  bool hide_internal = 7;
+  // 标签选择器可同时搜索连接身份，默认只搜索标签。
+  bool search_owner = 8;
+  // 路由精确筛选沿用 ListRoutes 的含义和排序。
+  uint32 src_conn_id = 9;
+  string src_tag = 10;
+  uint32 dst_conn_id = 11;
+  string dst_tag = 12;
+  // 监视按目的编号、目的标签排序，来源或目的任一端符合即命中。
+  uint32 either_conn_id = 13;
+  // 路由按原始标签精确筛选。和 conn_ids 同时指定时，两项必须在同一端命中。
+  // 点名查询用于导入查重，双方忽略首尾空白后精确比较，始终返回原始点名。
+  repeated string endpoint_tags = 14;
+  // 连接、点名目录按稳定连接名精确匹配，空集合不限制。
+  repeated string conn_names = 15;
+}
+
+message QueryPageResponse {
+  uint32 total = 1;
+  // 不计临时搜索和筛选，仍排除要求隐藏的内部连接和路由。
+  uint32 available = 2;
+  // 仅在当前会话、同一查询内比较。普通点值或时间变化不改变行身份。
+  string revision = 3;
+  // 连接查询返回当前窗口及标签数。监视查询仅附带窗口内两端的连接身份。
+  repeated ConnectionInfo connections = 4;
+  repeated Endpoint points = 5;
+  repeated Route routes = 6;
+  repeated PointUpdate updates = 7;
+}
+
 // 路由配置（用于落盘持久化）
 message RoutesConfig {
   repeated Route routes = 1;
@@ -588,4 +636,10 @@ service DataCenterService {
   // INVALID_ARGUMENT 表示连接号或标签参数无效，NOT_FOUND 表示首读连接不存在。
   // 断线、服务重启或游标失效后应重新首读，旧设备不支持时使用原快照接口。
   rpc ReadVisiblePoints(ReadVisiblePointsRequest) returns (ReadVisiblePointsResponse);
+
+  // 上位机浏览连接、连接标签、路由或目的端最新值，单次请求只复制当前窗口。
+  // 一元幂等只读，无落盘、启停、订阅或清理业务缓存的副作用，偏移越界返回空页。
+  // 未指定或未知列表、长度超过 512、连接集合包含编号 0 时返回 INVALID_ARGUMENT。
+  // 旧设备返回 UNIMPLEMENTED 时上位机可按当前会话回退至原只读接口。
+  rpc QueryPage(QueryPageRequest) returns (QueryPageResponse);
 }

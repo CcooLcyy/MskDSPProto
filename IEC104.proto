@@ -160,6 +160,8 @@ message ListLinksResponse {
   repeated LinkInfo links = 1;
   // 下位机独立声明支持通信模式，空列表也有效。不能用未知字段的回显判断支持情况。
   bool supports_communication_mode = 2;
+  // ListLinks 元数据 x-msk-link-count-only 为 1 时只返回当前连接数，零也显式标明。
+  optional uint32 total_links = 3;
 }
 
 enum PointType {
@@ -234,15 +236,46 @@ message UpsertPointTableRequest {
   repeated Point points = 2;
   // true: 覆盖更新；false: 增量追加
   bool replace = 3;
+  // 可选的当前点表实例版本。模块重载后需重新获取。
+  optional string expected_revision = 4;
+}
+
+message PointTagSelection {
+  repeated string tags = 1;
+}
+
+// 搜索标签、十进制 IOA 和六位十六进制 IOA；排序按 IOA。
+message PointPageQuery {
+  uint32 offset = 1;  // 从筛选和排序后的第零行起算。
+  uint32 limit = 2;   // 每次 1 至 1000 行。
+  string search = 3;
+  string sort = 4;    // 空串沿用整表顺序，ascend 升序，descend 降序。
+  optional PointType point_type = 5;
+  // 按 IOA 区间分类，不按显式业务类型过滤。零表示未分类。
+  optional PointBusinessType ioa_category = 6;
+  // 省略时不限，显式空集合返回零行。按原始标签精确匹配，最多 512 项。
+  PointTagSelection selection = 9;
+}
+
+// 只读响应元数据，不落盘。整表也返回，便于编辑前核对浏览基线。
+message PointPageInfo {
+  uint32 offset = 1;
+  uint32 total = 2;             // 筛选后的行数。
+  uint32 unfiltered_total = 3;  // 当前集合原始行数。
+  string revision = 4;          // 仅作相等判断，同一版本的各页才可合并。
+  uint32 point_count = 5;       // 整表单点数。
+  uint32 block_count = 6;       // 整表数据块数，无数据块为零。
 }
 
 message GetPointTableRequest {
   string conn_name = 1;
+  PointPageQuery page = 2;
 }
 
 message PointTable {
   string conn_name = 1;
   repeated Point points = 2;
+  PointPageInfo page = 3;
 }
 
 // IEC104 点表配置集合（用于本地落盘持久化）。
@@ -292,6 +325,8 @@ message SimulationPoint {
 message SimulationSnapshot {
   string conn_name = 1;
   repeated SimulationPoint points = 2;
+  // 完整快照中的点数，含零值。缺省表示旧设备返回完整快照。
+  optional uint32 total = 3;
 }
 
 // 手动提交完整的临时模拟快照；仅包含选择模拟的点，不改变持久化固定上报值。
@@ -300,12 +335,19 @@ message SetSimulationValuesRequest {
   repeated SimulationPoint points = 2;
 }
 
+message SimulationSelection {
+  // 空选择只读总数，非空按标签去重且保留请求顺序，未模拟的点省略。
+  repeated string tags = 1;
+}
+
 message SimulationRequest {
   string conn_name = 1;
   // 仅 GenerateSimulationValues 使用；其他模拟值接口忽略该字段。
   SimulationMode mode = 2;
   // 仅 GenerateSimulationValues 使用；其他模拟值接口忽略该字段。
   SimulationBoolMode bool_mode = 3;
+  // 仅 GetSimulationSnapshot 使用，缺省查询完整快照。
+  SimulationSelection selection = 4;
 }
 
 // 临时模拟值周期上报设置；仅运行态生效，不落盘。
@@ -360,6 +402,8 @@ message SoeEvent {
   int64 ts_ms = 5;
   uint32 quality = 6;
   bool acknowledged = 7;
+  // 按查询时的点表关联 IOA。未配置返回空串，旧版设备缺省，不写入事件库。
+  optional string point_tag = 8;
 }
 
 // SOE 历史分页查询结果。
@@ -462,9 +506,13 @@ service IEC104Service {
   // - 约束：仅允许在链路停止状态下更新（运行中返回 FAILED_PRECONDITION）。
   // - 副作用：会将“tags 列表”同步到 DataCenter 连接标签注册表（用于路由配置校验/展示）。
   // - 成功返回仅表示点表已生效、已同步必要的 DataCenter tags 并完成落盘，不会自动启动链路连接功能。
+  // 提供 expected_revision 时校验当前版本，冲突返回 ABORTED，不下发标签或写入配置。
+  // 成功响应的 x-msk-point-table-revision 元数据返回本次提交版本，写入不得自动重放。
   rpc UpsertPointTable(UpsertPointTableRequest) returns (Empty);
   // 获取点表（tag <-> IOA 映射）。
   // - 常见错误：NOT_FOUND（conn_name 不存在）、INVALID_ARGUMENT（conn_name 为空）。
+  // 幂等一元读取，不落盘、不启停连接。缺省 page 返回整表，超出末行返回空页及总数。
+  // 非法页长、排序或筛选值返回 INVALID_ARGUMENT。旧设备忽略 page，响应没有 page。
   rpc GetPointTable(GetPointTableRequest) returns (PointTable);
 
   // 主动发送对时命令 C_CS_NA_1（仅 STATION_ROLE_MASTER）。
@@ -484,6 +532,7 @@ service IEC104Service {
   // FAILED_PRECONDITION（非从站、无点表、非模拟业务点或已启用固定上报值）。重复相同请求仅更新时间。
   rpc SetSimulationValues(SetSimulationValuesRequest) returns (SimulationSnapshot);
   // 查询当前固定模拟值；没有生成值时返回空快照。只读、无副作用；连接不存在返回 NOT_FOUND。
+  // 一元幂等查询，selection 最多 1000 个非空标签，非法返回 INVALID_ARGUMENT，非从站返回 FAILED_PRECONDITION。
   rpc GetSimulationSnapshot(SimulationRequest) returns (SimulationSnapshot);
   // 将当前固定模拟值主动发送给已连接主站；不修改 DataCenter，也不改变当前快照。
   // 未生成值、链路未运行或角色不符返回 FAILED_PRECONDITION。
@@ -503,6 +552,7 @@ service IEC104Service {
   // - 不填写 before_event_sequence 时返回最新一页；填写后返回序号更小的更早事件，按序号从新到旧排列。
   // - page_size 为 1～8000，0 使用服务端默认值；超出范围返回 INVALID_ARGUMENT。
   // - next_event_sequence/has_more 用于向更早记录翻页；链路不存在返回 NOT_FOUND，查询参数非法返回 INVALID_ARGUMENT。
+  // - 随页关联当前点表标签。查询期间同名连接已被重建返回 ABORTED。
   rpc QuerySoe(QuerySoeRequest) returns (QuerySoeResponse);
   // 只读服务端流，订阅指定链路自建立订阅起的报文与诊断事件，不落盘且不触发链路启停。
   // 接受订阅后先发 READY，TCP 会话断开后可继续接收重建后的报文。客户端可取消以释放订阅。

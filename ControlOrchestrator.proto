@@ -72,6 +72,17 @@ message DeleteSequenceRequest { string sequence_name = 1; }
 message ListSequencesRequest {}
 message ListSequencesResponse { repeated WorkflowConfig configs = 1; }
 
+message QuerySequencesRequest {
+  uint32 offset = 1;
+  uint32 limit = 2;
+}
+
+message QuerySequencesResponse {
+  uint32 total = 1;
+  uint64 revision = 2;
+  repeated WorkflowConfig configs = 3;
+}
+
 // 编排执行请求。
 message ExecuteSequenceRequest {
   string sequence_name = 1;
@@ -106,4 +117,7 @@ service ControlOrchestratorService {
   rpc DeleteSequence(DeleteSequenceRequest) returns (DataCenterProto.Empty);
   // 按步骤顺序同步执行；任一步非 ACCEPTED 时立即停止。
   rpc ExecuteSequence(ExecuteSequenceRequest) returns (ExecuteSequenceResponse);
+
+  // 编排名排序，单次最多 512 条，长度为零仅计数，窗口内保留每条编排的完整步骤。
+  rpc QuerySequences(QuerySequencesRequest) returns (QuerySequencesResponse);
 }

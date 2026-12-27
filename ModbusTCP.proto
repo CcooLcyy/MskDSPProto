@@ -62,7 +62,11 @@ message GetLinkRequest { string conn_name = 1; }
 message DeleteLinkRequest { string conn_name = 1; }
 message StartLinkRequest { string conn_name = 1; }
 message StopLinkRequest { string conn_name = 1; }
-message ListLinksResponse { repeated LinkInfo links = 1; }
+message ListLinksResponse {
+  repeated LinkInfo links = 1;
+  // ListLinks 元数据 x-msk-link-count-only 为 1 时只返回当前连接数，零也显式标明。
+  optional uint32 total_links = 3;
+}
 
 message UpsertPointTableRequest {
   string conn_name = 1;
@@ -76,7 +80,10 @@ message UpsertPointTableRequest {
   LinkConfig expected_link_config = 6;
 }
 
-message GetPointTableRequest { string conn_name = 1; }
+message GetPointTableRequest {
+  string conn_name = 1;
+  ModbusRTUProto.PointPageQuery page = 2;
+}
 message PointTable {
   string conn_name = 1;
   repeated ModbusRTUProto.Point points = 2;
@@ -84,6 +91,7 @@ message PointTable {
   uint64 revision = 3;
   // 有界 UTF-8 JSON，包含平台模板身份、版本、源点映射及应用基线，随点表原子落盘。
   string template_bindings_json = 4;
+  ModbusRTUProto.PointPageInfo page = 5;
 }
 message PointTablesConfig { repeated PointTable point_tables = 1; }
 
@@ -117,10 +125,13 @@ service ModbusTCPService {
   // 预期连接配置变化返回 ABORTED。先落盘后同步 DataCenter tags，磁盘失败不触碰标签/路由。
   // DataCenter 同步失败则回滚磁盘点表，内存版本及来源不推进；磁盘回滚失败明确报告并记录日志。
   // 不提供来源的旧客户端保存会保留原来源并推进版本。
+  // 成功响应的 x-msk-point-table-revision 元数据返回本次提交版本，写入不得自动重放。
   rpc UpsertPointTable(UpsertPointTableRequest) returns (Empty);
   // 幂等查询指定链路的当前点表，不修改运行态或持久化数据。
-  // 同时返回实际点表、正数 revision 与来源快照，供上位机跨电脑比对更新。
+  // 整表返回实际点表、正数 revision 与来源快照。分页省略来源快照，版本不变。
   // 连接名为空时返回 INVALID_ARGUMENT，不存在时返回 NOT_FOUND。
+  // 幂等一元读取，不落盘、不启停连接。缺省 page 返回整表，超出末行返回空页及总数。
+  // 非法页长、排序或筛选值返回 INVALID_ARGUMENT。旧设备忽略 page，响应没有 page。
   rpc GetPointTable(GetPointTableRequest) returns (PointTable);
 
   // 配置页一元增量读取，不改变业务状态、不落盘、不启停连接，可重复查询。

@@ -210,6 +210,8 @@ message LinkRestoreProgress {
 message ListLinksResponse {
   repeated LinkInfo links = 1;
   LinkRestoreProgress restore_progress = 2;
+  // ListLinks 元数据 x-msk-link-count-only 为 1 时只返回当前连接数，零也显式标明。
+  optional uint32 total_links = 3;
 }
 
 enum FunctionCode {
@@ -301,8 +303,35 @@ message UpsertPointTableRequest {
   LinkConfig expected_link_config = 6;
 }
 
+message PointTagSelection {
+  repeated string tags = 1;
+}
+
+// RTU 和 TCP 共用。搜索标签和十进制地址，按地址排序，同址按标签升序。
+message PointPageQuery {
+  uint32 offset = 1;  // 从筛选和排序后的第零行起算。
+  uint32 limit = 2;   // 每次 1 至 1000 行。
+  string search = 3;
+  string sort = 4;    // 空串沿用整表顺序，ascend 升序，descend 降序。
+  optional FunctionCode function = 5;
+  optional DataType data_type = 6;
+  // 省略时不限，显式空集合返回零行。按原始标签精确匹配，最多 512 项。
+  PointTagSelection selection = 9;
+}
+
+// 只读响应元数据，不落盘。整表也返回，便于编辑前核对浏览基线。
+message PointPageInfo {
+  uint32 offset = 1;
+  uint32 total = 2;             // 筛选后的行数。
+  uint32 unfiltered_total = 3;  // 当前集合原始行数。
+  string revision = 4;          // 仅作相等判断，同一版本的各页才可合并。
+  uint32 point_count = 5;       // 整表单点数。
+  uint32 block_count = 6;       // 整表数据块数，无数据块为零。
+}
+
 message GetPointTableRequest {
   string conn_name = 1;
+  PointPageQuery page = 2;
 }
 
 message PointTable {
@@ -312,6 +341,7 @@ message PointTable {
   uint64 revision = 3;
   // 有界 UTF-8 JSON，包含平台模板身份、版本、源点映射及应用基线，随点表原子落盘。
   string template_bindings_json = 4;
+  PointPageInfo page = 5;
 }
 
 // ModbusRTU 点表配置集合（用于本地落盘持久化）。
@@ -377,10 +407,13 @@ service ModbusRTUService {
   // - 来源最多 32 MiB；提供来源需完整替换及非零预期版本，非法参数返回 INVALID_ARGUMENT。
   // - 预期点表版本或连接配置不一致返回 ABORTED；先落盘后同步 DataCenter tags，磁盘失败不触碰标签/路由。
   // - DataCenter 同步失败则回滚磁盘点表，内存版本及来源不推进；磁盘回滚失败明确报告并记录日志。
+  // 成功响应的 x-msk-point-table-revision 元数据返回本次提交版本，写入不得自动重放。
   rpc UpsertPointTable(UpsertPointTableRequest) returns (Empty);
   // 获取点表（tag <-> address 映射）。
-  // - 同时返回实际点表、正数 revision 与来源快照，供上位机跨电脑比对更新；无写入副作用。
+  // - 整表返回实际点表、正数 revision 与来源快照。分页省略来源快照，版本不变。
   // - 常见错误：NOT_FOUND（conn_name 不存在）、INVALID_ARGUMENT（conn_name 为空）。
+  // 幂等一元读取，不落盘、不启停连接。缺省 page 返回整表，超出末行返回空页及总数。
+  // 非法页长、排序或筛选值返回 INVALID_ARGUMENT。旧设备忽略 page，响应没有 page。
   rpc GetPointTable(GetPointTableRequest) returns (PointTable);
 
   // 配置页一元增量读取，不改变业务状态、不落盘、不启停连接，可重复查询。

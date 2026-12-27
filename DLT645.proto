@@ -195,6 +195,8 @@ message StopLinkRequest {
 
 message ListLinksResponse {
   repeated LinkInfo links = 1;
+  // ListLinks 元数据 x-msk-link-count-only 为 1 时只返回当前连接数，零也显式标明。
+  optional uint32 total_links = 3;
 }
 
 // 点位定义
@@ -271,6 +273,8 @@ message UpsertPointTableRequest {
   bool replace = 3;
   // 数据块定义：读请求按数据块 DI 发送，响应按 items 顺序拆分发布
   repeated Block blocks = 4;
+  // 可选的当前点表实例版本。模块重载后需重新获取。
+  optional string expected_revision = 5;
 }
 
 message AppendPointTableRequest {
@@ -280,16 +284,47 @@ message AppendPointTableRequest {
   // 上位机预览模板时所选连接的身份和完整配置，必须与当前连接一致。
   uint32 expected_conn_id = 4;
   LinkConfig expected_link_config = 5;
+  optional string expected_revision = 6;
+}
+
+message PointTagSelection {
+  repeated string tags = 1;
+}
+
+// 搜索标签，按 DI 排序。子项条件在同一子项联合匹配，按整块返回。
+message PointPageQuery {
+  uint32 offset = 1;  // 从筛选和排序后的第零行起算。
+  uint32 limit = 2;   // 每次 1 至 1000 行。
+  string search = 3;
+  string sort = 4;    // 空串沿用整表顺序，ascend 升序，descend 降序。
+  optional DataType data_type = 5;
+  optional AccessMode access = 6;
+  string di = 7;
+  bool blocks = 8;  // false 只读单点，true 只读数据块。
+  // 省略时不限，显式空集合返回零行。按原始标签精确匹配，最多 512 项。
+  PointTagSelection selection = 9;
+}
+
+// 只读响应元数据，不落盘。整表也返回，便于编辑前核对浏览基线。
+message PointPageInfo {
+  uint32 offset = 1;
+  uint32 total = 2;             // 筛选后的行数。
+  uint32 unfiltered_total = 3;  // 当前集合原始行数。
+  string revision = 4;          // 仅作相等判断，同一版本的各页才可合并。
+  uint32 point_count = 5;       // 整表单点数。
+  uint32 block_count = 6;       // 整表数据块数，无数据块为零。
 }
 
 message GetPointTableRequest {
   string conn_name = 1;
+  PointPageQuery page = 2;
 }
 
 message PointTable {
   string conn_name = 1;
   repeated Point points = 2;
   repeated Block blocks = 3;
+  PointPageInfo page = 4;
 }
 
 // 点表配置集合（用于落盘持久化）
@@ -340,6 +375,8 @@ service DLT645Service {
   // - 数据块：按 block_di 读整块，再按 items 顺序拆分发布。
   // - 约束：仅允许在链路停止状态下更新（运行中返回 FAILED_PRECONDITION）。
   // - 成功返回仅表示点表/数据块已生效并完成必要落盘与标签同步，不会自动启动链路连接功能。
+  // 提供 expected_revision 时校验当前版本，冲突返回 ABORTED，不下发标签或写入配置。
+  // 成功响应的 x-msk-point-table-revision 元数据返回本次提交版本，写入不得自动重放。
   rpc UpsertPointTable(UpsertPointTableRequest) returns (Empty);
   // 上位机将已选模板中的单点和数据块一次性追加到已停止的 PCD 连接，保留原点表。
   // 单次调用；成功后落盘并同步 DataCenter 标签，不启动连接功能。重复追加返回 ALREADY_EXISTS。
@@ -347,9 +384,12 @@ service DLT645Service {
   // - INVALID_ARGUMENT：缺少连接快照、追加内容为空或定义非法；ALREADY_EXISTS：标签或地址冲突。
   // - NOT_FOUND：连接已不存在；ABORTED：连接身份或配置已变化。
   // - FAILED_PRECONDITION：连接非 PCD、正在运行、后台档案重试或待删除。
+  // 提供 expected_revision 时同时核对预览点表版本，冲突返回 ABORTED。
   rpc AppendPointTable(AppendPointTableRequest) returns (Empty);
   // 获取点表（tag <-> di 映射）。
   // 常见错误：NOT_FOUND（conn_name 不存在）、INVALID_ARGUMENT（conn_name 为空）。
+  // 幂等一元读取，不落盘、不启停连接。缺省 page 返回整表，超出末行返回空页及总数。
+  // 非法页长、排序或筛选值返回 INVALID_ARGUMENT。旧设备忽略 page，响应没有 page。
   rpc GetPointTable(GetPointTableRequest) returns (PointTable);
 
   // 配置页一元增量读取，不改变业务状态、不落盘、不启停连接，可重复查询。

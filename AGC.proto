@@ -210,6 +210,8 @@ message GroupInfo {
   bool remote_enabled = 7;
   // 只读。支持配置同值刷新间隔时返回 true 并显式返回间隔值，旧设备缺省为 false。
   bool supports_setpoint_refresh_interval = 8;
+  // 仅在 ListGroups 请求携带 x-msk-group-summary=1 时设置。摘要无成员，详情通过 GetGroup 读取。
+  optional uint32 summary_member_count = 9;
 }
 
 message UpsertGroupRequest {
