@@ -114,13 +114,57 @@ class DisplaySyncContractTests(unittest.TestCase):
             with self.subTest(protocol=protocol):
                 service = self.service(protocol)
                 self.assertEqual(service.methods_by_name["ListLinks"].input_type.name, "Empty")
-                self.assertEqual(service.methods[-1].name, "ListLinkChanges")
-                self.assertFalse(service.methods[-1].server_streaming)
-                self.assertEqual(service.methods[-1].input_type.name, "ListLinkChangesRequest")
-                self.assertEqual(service.methods[-1].output_type.name, "ListLinkChangesResponse")
+                # IEC104 仅在增量接口之后追加在线切换接口，保留原有位置。
+                changes = service.methods[-2 if protocol == "IEC104" else -1]
+                self.assertEqual(changes.name, "ListLinkChanges")
+                self.assertFalse(changes.client_streaming or changes.server_streaming)
+                self.assertEqual(changes.input_type.name, "ListLinkChangesRequest")
+                self.assertEqual(changes.output_type.name, "ListLinkChangesResponse")
                 self.assertEqual(self.message(protocol, "ListLinksResponse")(
                     links=[self.message(protocol, "LinkInfo")(conn_id=7)]).SerializeToString(),
                     bytes.fromhex("0a021007"))
+
+    # 在线切换是独立的一元操作。显式切回标准不能和未选择模式混淆。
+    def test_iec104_online_switch_preserves_explicit_standard_and_old_capability(self):
+        rpc = self.service("IEC104").methods[-1]
+        self.assertEqual(rpc.name, "SetCommunicationMode")
+        self.assertFalse(rpc.client_streaming or rpc.server_streaming)
+        self.assertEqual(rpc.input_type.name, "SetCommunicationModeRequest")
+        self.assertEqual(rpc.output_type.name, "LinkInfo")
+        request = self.message("IEC104", rpc.input_type.name)(conn_name="A", conn_id=7)
+        for field in ("mode", "expected_configured_mode"):
+            self.assertFalse(request.HasField(field))
+            setattr(request, field, 0)
+        self.assertEqual(request.SerializeToString(), bytes.fromhex("0a0141100718002000"))
+        response = self.message("IEC104", "ListLinksResponse").FromString(bytes.fromhex("1001"))
+        self.assertTrue(response.supports_communication_mode)
+        self.assertFalse(response.supports_online_mode_switch)
+        response.supports_online_mode_switch = True
+        self.assertEqual(response.SerializeToString(), bytes.fromhex("10012001"))
+
+    # 旧连接、无 TCP、实际标准、自动兼容四种情况可区分。运行诊断不进入配置。
+    def test_iec104_runtime_mode_survives_status_delta_without_overwriting_config(self):
+        link = self.message("IEC104", "LinkInfo").FromString(bytes.fromhex("1007"))
+        self.assertFalse(link.HasField("mode_status"))
+        link.config.communication_mode = 0
+        self.assertEqual(link.config.SerializeToString(), bytes.fromhex("900100"))
+        status = link.mode_status
+        status.SetInParent()
+        self.assertFalse(status.HasField("active_mode"))
+        status.active_mode = 0
+        self.assertTrue(status.HasField("active_mode"))
+        status.active_mode = 1
+        status.automatic = True
+        status.last_auto_switch_unix_ms = 1700000000000
+        status.last_auto_switch_reason = "S 帧确认号越界"
+        status.counts.add(reason=status.last_auto_switch_reason, count=3)
+        self.assertEqual(link.config.communication_mode, 0)
+        link.ClearField("config")
+        delta = self.message("IEC104", "ListLinkChangesResponse")(links=[link])
+        row = type(delta).FromString(delta.SerializeToString()).links[0]
+        self.assertFalse(row.HasField("config"))
+        self.assertEqual(row.mode_status, status)
+        self.assertNotIn("mode_status", self.message("IEC104", "PersistedLink").DESCRIPTOR.fields_by_name)
 
     # 状态清零时只带编号，缺省配置与完整配置必须可区分，删除编号单独传输。
     def test_link_status_only_and_removal(self):
